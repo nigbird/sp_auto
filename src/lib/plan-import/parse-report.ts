@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { decodeCol, readWorkbook, type Cell, type Sheet } from '@/lib/xlsx';
 import { monthKey, type TargetType } from '@/lib/monthly-breakdown';
 import type { ImportIssue, ImportReport } from './parse-workbook';
 
@@ -60,7 +60,7 @@ const NUMERIC_TEXT = /^[-+]?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\s*%?$/;
  * text-formatted column doesn't drop its rows; anything else that isn't
  * blank comes back as `text` so the preview can say why the row is skipped.
  */
-function readActual(cell: XLSX.CellObject | undefined): { value: number | null; isPercent: boolean; text: string } {
+function readActual(cell: Cell | undefined): { value: number | null; isPercent: boolean; text: string } {
   if (!cell || cell.v == null) return { value: null, isPercent: false, text: '' };
   if (cell.t === 'e') return { value: null, isPercent: false, text: String(cell.w ?? '#ERROR') };
   if (typeof cell.v === 'number') {
@@ -97,27 +97,28 @@ export function toImportReport(row: ReportSheetRow, actualToDate: number | null)
   };
 }
 
-function findHeader(ws: XLSX.WorkSheet): number {
-  const range = XLSX.utils.decode_range(ws['!ref']!);
+function findHeader(ws: Sheet): number {
+  const range = ws.range;
+  if (!range) return -1;
   for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 40); r++) {
     for (let c = range.s.c; c <= range.e.c; c++) {
-      if (HEADERS.activity.test(clean(ws[XLSX.utils.encode_cell({ r, c })]?.v))) return r;
+      if (HEADERS.activity.test(clean(ws.cell(r, c)?.v))) return r;
     }
   }
   return -1;
 }
 
 export function parseReportWorkbook(data: Buffer): ParsedReport {
-  const wb = XLSX.read(data, { type: 'buffer', cellFormula: true, cellNF: true, cellDates: false });
+  const wb = readWorkbook(data);
   const issues: ImportIssue[] = [];
   // The sheet with an activity column and an actual column, preferring the cascaded plan sheet.
-  const candidates = wb.SheetNames.filter(name => {
-    const ws = wb.Sheets[name];
-    if (!ws['!ref']) return false;
+  const candidates = wb.sheetNames.filter(name => {
+    const ws = wb.sheet(name)!;
+    if (!ws.range) return false;
     const header = findHeader(ws);
     if (header < 0) return false;
-    const range = XLSX.utils.decode_range(ws['!ref']);
-    for (let c = range.s.c; c <= range.e.c; c++) if (HEADERS.actual.test(clean(ws[XLSX.utils.encode_cell({ r: header, c })]?.v))) return true;
+    const range = ws.range;
+    for (let c = range.s.c; c <= range.e.c; c++) if (HEADERS.actual.test(clean(ws.cell(header, c)?.v))) return true;
     return false;
   });
   const sheetName = candidates.find(n => /strategic init/i.test(n)) ?? candidates[0];
@@ -126,10 +127,10 @@ export function parseReportWorkbook(data: Buffer): ParsedReport {
     return { sheetName: '', throughMonth: null, rows: [], issues };
   }
 
-  const ws = wb.Sheets[sheetName];
-  const range = XLSX.utils.decode_range(ws['!ref']!);
+  const ws = wb.sheet(sheetName)!;
+  const range = ws.range!;
   const header = findHeader(ws);
-  const cellAt = (r: number, c: number | undefined) => (c == null ? undefined : ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined);
+  const cellAt = (r: number, c: number | undefined) => (c == null ? undefined : ws.cell(r, c));
 
   const col: Partial<Record<keyof typeof HEADERS, number>> = {};
   const monthByCol = new Map<number, string>();
@@ -159,7 +160,7 @@ export function parseReportWorkbook(data: Buffer): ParsedReport {
 
     const planFormula = String(cellAt(r, col.planToDate)?.f ?? '');
     const rangeEnd = planFormula.match(/(?:SUM|MAX)\(\s*\$?[A-Z]+\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)/i);
-    const month = rangeEnd ? monthByCol.get(XLSX.utils.decode_col(rangeEnd[1].toUpperCase())) : undefined;
+    const month = rangeEnd ? monthByCol.get(decodeCol(rangeEnd[1].toUpperCase())) : undefined;
     if (month) throughVotes.set(month, (throughVotes.get(month) ?? 0) + 1);
 
     const row: ReportSheetRow = {

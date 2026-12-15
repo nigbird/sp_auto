@@ -32,8 +32,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Don't advertise the framework (X-Powered-By: Next.js).
   poweredByHeader: false,
-  // OpenTelemetry SDK (src/instrumentation.node.ts) must be loaded from node_modules, not bundled.
-  serverExternalPackages: ['@opentelemetry/sdk-node', '@opentelemetry/auto-instrumentations-node', 'pino'],
+  // pino loads worker threads at runtime, so it must come from node_modules, not be bundled.
+  serverExternalPackages: ['pino'],
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

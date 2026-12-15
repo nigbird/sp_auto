@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { decodeCol, encodeCol, readWorkbook, type Range, type Sheet, type Workbook } from '@/lib/xlsx';
 import { monthKey, validateBreakdown, type BreakdownEntry, type TargetAggregation, type TargetType } from '@/lib/monthly-breakdown';
 
 /**
@@ -118,10 +118,10 @@ const firstOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTC
 const lastOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
-function findHeaderRow(ws: XLSX.WorkSheet, range: XLSX.Range): number {
+function findHeaderRow(ws: Sheet, range: Range): number {
   for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 40); r++) {
     for (let c = range.s.c; c <= range.e.c; c++) {
-      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      const cell = ws.cell(r, c);
       if (cell && HEADER_MATCHERS.activity.test(clean(cell.v))) return r;
     }
   }
@@ -129,21 +129,21 @@ function findHeaderRow(ws: XLSX.WorkSheet, range: XLSX.Range): number {
 }
 
 /** Picks the sheet that has a "Major Activities" header, preferring one named like the cascaded plan. */
-function pickSheet(wb: XLSX.WorkBook, requested?: string): string | null {
-  if (requested && wb.Sheets[requested]) return requested;
-  const candidates = wb.SheetNames.filter(name => {
-    const ws = wb.Sheets[name];
-    if (!ws['!ref']) return false;
-    return findHeaderRow(ws, XLSX.utils.decode_range(ws['!ref'])) >= 0;
+function pickSheet(wb: Workbook, requested?: string): string | null {
+  if (requested && wb.sheet(requested)) return requested;
+  const candidates = wb.sheetNames.filter(name => {
+    const ws = wb.sheet(name)!;
+    if (!ws.range) return false;
+    return findHeaderRow(ws, ws.range) >= 0;
   });
   return candidates.find(n => /strategic init/i.test(n)) ?? candidates[0] ?? null;
 }
 
 export function parseStrategicPlanWorkbook(data: ArrayBuffer | Buffer, requestedSheet?: string): ParsedWorkbook {
-  const wb = XLSX.read(data, { type: data instanceof ArrayBuffer ? 'array' : 'buffer', cellFormula: true, cellNF: true, cellDates: false });
+  const wb = readWorkbook(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
   const issues: ImportIssue[] = [];
   const empty: ParsedWorkbook = {
-    sheetNames: wb.SheetNames, sheetName: '', planTitle: '', startYear: null, endYear: null, months: [], reportThroughMonth: null, pillars: [], leadOwners: [], issues,
+    sheetNames: wb.sheetNames, sheetName: '', planTitle: '', startYear: null, endYear: null, months: [], reportThroughMonth: null, pillars: [], leadOwners: [], issues,
     counts: { pillars: 0, objectives: 0, initiatives: 0, activities: 0, duplicates: 0, withBreakdown: 0, withReport: 0 },
   };
 
@@ -152,15 +152,15 @@ export function parseStrategicPlanWorkbook(data: ArrayBuffer | Buffer, requested
     issues.push({ row: null, severity: 'error', message: 'No sheet with a "Major Activities" column was found. Pick the sheet that holds the initiatives and activities.' });
     return empty;
   }
-  const ws = wb.Sheets[sheetName];
-  const range = XLSX.utils.decode_range(ws['!ref']!);
+  const ws = wb.sheet(sheetName)!;
+  const range = ws.range!;
   const headerRow = findHeaderRow(ws, range);
   if (headerRow < 0) {
     issues.push({ row: null, severity: 'error', message: `Sheet "${sheetName}" has no "Major Activities" header row.` });
     return { ...empty, sheetName };
   }
 
-  const cellAt = (r: number, c: number) => ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+  const cellAt = (r: number, c: number) => ws.cell(r, c);
 
   // Map columns by header text (the header can span the header row and the row above it).
   const col: Record<string, number> = {};
@@ -338,10 +338,10 @@ export function parseStrategicPlanWorkbook(data: ArrayBuffer | Buffer, requested
     // its numbers (months that each equal the target, rather than add up to it).
     const planFormula = col.planToDate != null ? String(cellAt(r, col.planToDate)?.f ?? '') : '';
     const rangeEnd = planFormula.match(/(?:SUM|MAX)\(\s*\$?[A-Z]+\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)/i);
-    const throughMonth = rangeEnd ? monthByCol.get(XLSX.utils.decode_col(rangeEnd[1].toUpperCase())) : undefined;
+    const throughMonth = rangeEnd ? monthByCol.get(decodeCol(rangeEnd[1].toUpperCase())) : undefined;
     if (throughMonth) throughVotes.set(throughMonth, (throughVotes.get(throughMonth) ?? 0) + 1);
     const achievementFormula = col.achievement != null ? String(cellAt(r, col.achievement)?.f ?? '') : '';
-    const planCol = col.planToDate != null ? XLSX.utils.encode_col(col.planToDate) : '';
+    const planCol = col.planToDate != null ? encodeCol(col.planToDate) : '';
     let aggregation: TargetAggregation;
     let direction: 'HIGHER_IS_BETTER' | 'LOWER_IS_BETTER';
     if (previous) {
@@ -414,7 +414,7 @@ export function parseStrategicPlanWorkbook(data: ArrayBuffer | Buffer, requested
 
   const activities = keptPillars.flatMap(p => p.objectives.flatMap(o => o.initiatives.flatMap(i => i.activities)));
   return {
-    sheetNames: wb.SheetNames,
+    sheetNames: wb.sheetNames,
     sheetName,
     planTitle,
     startYear: minStart ? minStart.getUTCFullYear() : null,

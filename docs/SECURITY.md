@@ -106,7 +106,9 @@ Remove any default site (e.g. the IIS welcome page, SEC-055) so only the app ans
 
 **Logging**: the audit log records sign-ins and failures, lockouts, session refresh/revocation, password events, refused pages/actions/downloads (`PERMISSION_DENIED`), user and role changes, approvals, imports, exports and configuration changes, with actor, IP, browser and time. Typed passwords are never logged (non-email sign-in identifiers are stored hashed).
 
-**Dependencies**: `npm audit` reports 0 vulnerabilities. Next.js 15.5.28, jsPDF 4, jspdf-autotable 5, SheetJS 0.20.3 (from the SheetJS CDN; the npm `xlsx` package is unmaintained and vulnerable), nodemailer 10, Tailwind CSS 4 (v3 depended on `braces`, which has an unfixed advisory). The unused genkit/Firebase packages were removed. Run `npm audit` before each release.
+**Dependencies**: `npm audit` reports 0 vulnerabilities. Next.js 16, jsPDF 4 (with dompurify 3.5.1 and fflate 0.8.4 pinned through `overrides`), jspdf-autotable 5, nodemailer 10, Tailwind CSS 4 (v3 depended on `braces`, which has an unfixed advisory). The unused genkit/Firebase packages were removed. Run `npm audit` before each release.
+- **Excel files** are read and written by the app's own module, `src/lib/xlsx`, built only on fflate. SheetJS (`xlsx`) was removed because scanners flag every version of it. The reader takes only the workbook's XML parts, caps their declared sizes before inflating anything (64 MB per part, 160 MB in all), rejects any DOCTYPE (no DTDs, so no external entities or entity expansion), decodes only the predefined XML entities, and keeps cells and attributes in `Map`s / null-prototype objects. The old Excel 97–2003 `.xls` format is not accepted.
+- **OpenTelemetry** was removed (its bundled exporters and instrumentations pulled in protobufjs, node-fetch and pg-protocol, which have unfixed advisories). Logs go to stdout through pino.
 
 ## Accepted residual items
 

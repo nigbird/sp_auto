@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { decodeCol, encodeCol, encodeRange, OutSheet, sheetFromRows, writeWorkbook, type OutCell } from '@/lib/xlsx';
 import { monthKey, monthsBetween, plannedFinishDate, type TargetAggregation, type TargetType } from '@/lib/monthly-breakdown';
 import { computeReportRow, rollUp, type ReportRow } from '@/lib/report-calculations';
 
@@ -50,7 +50,7 @@ export interface ExportEntry {
   escalationIssues: string | null;
 }
 
-type Cell = XLSX.CellObject;
+type Cell = OutCell;
 const PCT = '0%';
 const PCT2 = '0.00%';
 const DATE = 'mmm-yy';
@@ -91,23 +91,21 @@ export function buildPlanWorkbook(plan: ExportPlan, period: ExportPeriod | null,
   const firstMonthCol = fixed.length;
   const firstReportCol = firstMonthCol + months.length;
   const C: Record<string, string> = {};
-  fixed.forEach((h, i) => (C[h] = XLSX.utils.encode_col(i)));
-  report.forEach((h, i) => (C[h] = XLSX.utils.encode_col(firstReportCol + i)));
+  fixed.forEach((h, i) => (C[h] = encodeCol(i)));
+  report.forEach((h, i) => (C[h] = encodeCol(firstReportCol + i)));
   const col = (name: string) => C[name];
   const monthColOf = (key: string) => {
     const index = months.indexOf(key);
-    return index >= 0 ? XLSX.utils.encode_col(firstMonthCol + index) : null;
+    return index >= 0 ? encodeCol(firstMonthCol + index) : null;
   };
   const lastPlannedCol = (() => {
     const upTo = months.filter(m => m <= periodMonth);
-    return upTo.length ? XLSX.utils.encode_col(firstMonthCol + upTo.length - 1) : null;
+    return upTo.length ? encodeCol(firstMonthCol + upTo.length - 1) : null;
   })();
 
-  const ws: XLSX.WorkSheet = {};
+  const ws = new OutSheet('Strategic Plan');
   const put = (r: number, c: number | string, cell: Cell | undefined) => {
-    if (!cell) return;
-    const cIndex = typeof c === 'number' ? c : XLSX.utils.decode_col(c);
-    ws[XLSX.utils.encode_cell({ r, c: cIndex })] = cell;
+    ws.set(r, typeof c === 'number' ? c : decodeCol(c), cell);
   };
 
   // Title rows (the importer takes the plan name from the Objective column above the header).
@@ -198,7 +196,7 @@ export function buildPlanWorkbook(plan: ExportPlan, period: ExportPeriod | null,
           const K = `${col('Activity Weight (No Dup)')}${n}`;
           const R = `${col('End Date for the Year')}${n}`;
           const S = `${col('Target')}${n}`;
-          const firstMonth = XLSX.utils.encode_col(firstMonthCol);
+          const firstMonth = encodeCol(firstMonthCol);
 
           const planValue = row ? row.planToDate / scale : null;
           put(r, col('Plan up to the reporting period'), lastPlannedCol
@@ -254,20 +252,16 @@ export function buildPlanWorkbook(plan: ExportPlan, period: ExportPeriod | null,
   put(2, col('Activity Status'), str(totals.weightedPlan > 0 ? totals.status : ''));
   put(2, 'C', str('Totals →'));
 
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(lastRow, HEADER + 1), c: firstReportCol + report.length - 1 } });
-  ws['!cols'] = [
-    { wch: 5 }, { wch: 11 }, { wch: 28 }, { wch: 30 }, { wch: 30 }, { wch: 45 }, { wch: 35 }, { wch: 9 }, { wch: 9 },
-    { wch: 28 }, { wch: 30 }, { wch: 20 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 9 },
-    ...months.map(() => ({ wch: 8 })),
-    { wch: 11 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 45 }, { wch: 35 }, { wch: 30 }, { wch: 30 },
-    { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 24 }, { wch: 16 },
+  ws.cols = [
+    5, 11, 28, 30, 30, 45, 35, 9, 9,
+    28, 30, 20, 9, 9, 9, 9,
+    ...months.map(() => 8),
+    11, 11, 9, 11, 9, 11, 45, 35, 30, 30,
+    10, 10, 10, 10, 10, 10, 24, 16,
   ];
-  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: HEADER, c: 0 }, e: { r: lastRow - 1, c: firstReportCol + report.length - 1 } }) };
+  ws.autoFilter = encodeRange({ s: { r: HEADER, c: 0 }, e: { r: lastRow - 1, c: firstReportCol + report.length - 1 } });
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Strategic Plan');
-  XLSX.utils.book_append_sheet(wb, buildSummarySheet(plan, period, rowsForRollup), 'Summary');
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  return writeWorkbook([ws, buildSummarySheet(plan, period, rowsForRollup)]);
 }
 
 const REPORT_STATUS_TEXT: Record<string, string> = {
@@ -283,7 +277,7 @@ function buildSummarySheet(
   plan: ExportPlan,
   period: ExportPeriod | null,
   rows: { pillar: string; objective: string; initiative: string; row: ReportRow | null; weight: number; countsTowardWeight: boolean }[]
-): XLSX.WorkSheet {
+): OutSheet {
   const header = ['Level', 'Name', 'Weight', 'Weighted Plan', 'Weighted Actual', 'Weighted Actual with Delay', 'Achieved Result', "Achiev't with Delay", 'Status'];
   const aoa: (string | number | null)[][] = [
     [`${plan.name} — v${plan.version}`],
@@ -307,11 +301,11 @@ function buildSummarySheet(
       }
     }
   }
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const ws = sheetFromRows('Summary', aoa);
   for (let r = 4; r < aoa.length; r++) {
-    for (const c of [2, 3, 4, 5]) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell && cell.t === 'n') cell.z = PCT2; }
-    for (const c of [6, 7]) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell && cell.t === 'n') cell.z = PCT; }
+    for (const c of [2, 3, 4, 5]) { const cell = ws.get(r, c); if (cell && cell.t === 'n') cell.z = PCT2; }
+    for (const c of [6, 7]) { const cell = ws.get(r, c); if (cell && cell.t === 'n') cell.z = PCT; }
   }
-  ws['!cols'] = [{ wch: 11 }, { wch: 60 }, { wch: 9 }, { wch: 13 }, { wch: 13 }, { wch: 16 }, { wch: 13 }, { wch: 13 }, { wch: 26 }];
+  ws.cols = [11, 60, 9, 13, 13, 16, 13, 13, 26];
   return ws;
 }

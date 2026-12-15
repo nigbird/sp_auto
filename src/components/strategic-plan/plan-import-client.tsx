@@ -221,7 +221,7 @@ export function PlanImportClient({ users: initialUsers, canRegister = false }: {
                 <Download className="mr-2 h-4 w-4" /> Download template
               </a>
             </Button>
-            <Input type="file" accept=".xlsx,.xlsm,.xls" className="max-w-md" onChange={(e) => handleFile(e.target.files?.[0] ?? null)} disabled={isReading || isImporting} />
+            <Input type="file" accept=".xlsx,.xlsm" className="max-w-md" onChange={(e) => handleFile(e.target.files?.[0] ?? null)} disabled={isReading || isImporting} />
             {isReading && <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading…</span>}
           </div>
           {preview && preview.sheetNames.length > 1 && (

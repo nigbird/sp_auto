@@ -1,24 +1,21 @@
-import * as XLSX from 'xlsx';
+import { OutSheet, writeWorkbook, type OutCell } from '@/lib/xlsx';
 
 /**
  * Download templates for the two Excel imports: just the header row the
  * importer reads and a couple of example rows to overwrite.
  */
 
-type Cell = XLSX.CellObject;
+type Cell = OutCell;
 const s = (v: string): Cell => ({ t: 's', v });
 const n = (v: number, z?: string): Cell => ({ t: 'n', v, ...(z ? { z } : {}) });
 const serial = (y: number, m: number, d = 1) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
 const month = (y: number, m: number) => n(serial(y, m), 'mmm-yy');
 
 function toBuffer(rows: (Cell | null)[][], widths: number[], sheetName: string): Buffer {
-  const ws: XLSX.WorkSheet = {};
-  rows.forEach((row, r) => row.forEach((cell, c) => { if (cell) ws[XLSX.utils.encode_cell({ r, c })] = cell; }));
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: widths.length - 1 } });
-  ws['!cols'] = widths.map(wch => ({ wch }));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  const sheet = new OutSheet(sheetName);
+  rows.forEach((row, r) => row.forEach((cell, c) => { if (cell) sheet.set(r, c, cell); }));
+  sheet.cols = widths;
+  return writeWorkbook([sheet]);
 }
 
 /**

@@ -154,7 +154,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
             <Button variant="outline" size="sm" asChild>
               <a href="/api/template/report" download><Download className="mr-2 h-4 w-4" /> Download template</a>
             </Button>
-            <Input type="file" accept=".xlsx,.xlsm,.xls" className="max-w-sm" disabled={busy !== null}
+            <Input type="file" accept=".xlsx,.xlsm" className="max-w-sm" disabled={busy !== null}
               onChange={(e) => { const f = e.target.files?.[0] ?? null; reset(); setFile(f); if (f) read(f); }} />
             {busy === "reading" && <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading…</span>}
           </div>

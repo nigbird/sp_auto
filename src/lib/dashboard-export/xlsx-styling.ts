@@ -1,12 +1,12 @@
 /**
- * SheetJS (community edition) writes values but not styles or images. This
- * module post-processes the written .xlsx: it swaps in our own stylesheet,
- * applies a style role to each cell, freezes header rows, and anchors PNG
- * chart images on sheets (DrawingML pictures).
+ * lib/xlsx writes values but not styles or images. This module post-processes
+ * the workbook's parts: it swaps in our own stylesheet, applies a style role to
+ * each cell, freezes header rows, and anchors PNG chart images on sheets
+ * (DrawingML pictures).
  */
 
-import * as XLSX from 'xlsx';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8 } from 'fflate';
+import { encodeCell, sheetFromRows, workbookParts, zipWorkbook, type OutSheet, type Range } from '@/lib/xlsx';
 
 export type StyleRole =
   | 'title' | 'subtitle' | 'section' | 'header' | 'text' | 'wrap' | 'pct' | 'weight' | 'int' | 'score' | 'label' | 'bold'
@@ -110,7 +110,7 @@ export interface SheetImage { png: Buffer; width: number; height: number; col: n
 export class SheetBuilder {
   readonly rows: CellValue[][] = [];
   readonly roles = new Map<string, StyleRole>();
-  readonly merges: XLSX.Range[] = [];
+  readonly merges: Range[] = [];
   readonly images: SheetImage[] = [];
   freezeRows = 0;
   autoFilter: string | null = null;
@@ -125,7 +125,7 @@ export class SheetBuilder {
     this.rows.push(cells.map((c, col) => {
       const cell = c !== null && typeof c === 'object' ? c : { v: c, role };
       const cellRole = cell.role ?? role;
-      if (cellRole) this.roles.set(XLSX.utils.encode_cell({ r, c: col }), cellRole);
+      if (cellRole) this.roles.set(encodeCell({ r, c: col }), cellRole);
       return cell.v ?? '';
     }));
     return r;
@@ -146,16 +146,12 @@ export class SheetBuilder {
     return at;
   }
 
-  toSheet(): XLSX.WorkSheet {
-    const ws = XLSX.utils.aoa_to_sheet(this.rows);
-    ws['!cols'] = this.widths.map(wch => ({ wch }));
-    if (this.merges.length) ws['!merges'] = this.merges;
-    if (this.autoFilter) ws['!autofilter'] = { ref: this.autoFilter };
-    if (this.rowHeights.size) {
-      const rows: XLSX.RowInfo[] = [];
-      for (const [r, hpt] of this.rowHeights) rows[r] = { hpt };
-      ws['!rows'] = rows;
-    }
+  toSheet(): OutSheet {
+    const ws = sheetFromRows(this.name, this.rows);
+    ws.cols = this.widths;
+    ws.merges = this.merges;
+    ws.autoFilter = this.autoFilter;
+    ws.rowHeights = this.rowHeights;
     return ws;
   }
 }
@@ -182,10 +178,7 @@ const REL_IMAGE = 'http://schemas.openxmlformats.org/officeDocument/2006/relatio
 
 /** Writes the workbook, then applies styles, frozen panes and images. */
 export function writeStyledWorkbook(sheets: SheetBuilder[]): Buffer {
-  const wb = XLSX.utils.book_new();
-  for (const s of sheets) XLSX.utils.book_append_sheet(wb, s.toSheet(), s.name);
-  const raw = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
-  const files = unzipSync(new Uint8Array(raw));
+  const files = workbookParts(sheets.map(s => s.toSheet()));
 
   files['xl/styles.xml'] = strToU8(stylesXml());
   let contentTypes = strFromU8(files['[Content_Types].xml']);
@@ -197,7 +190,7 @@ export function writeStyledWorkbook(sheets: SheetBuilder[]): Buffer {
     const path = `xl/worksheets/sheet${index + 1}.xml`;
     let xml = strFromU8(files[path]);
 
-    // Cell styles: drop SheetJS's own style index, apply the role's.
+    // Cell styles: drop the writer's number-format style index, apply the role's.
     xml = xml.replace(/<c r="([A-Z]+\d+)"([^>]*?)(\/?)>/g, (_m, ref: string, attrs: string, selfClose: string) => {
       const cleaned = attrs.replace(/\s+s="\d+"/, '');
       const role = sheet.roles.get(ref);
@@ -245,5 +238,5 @@ export function writeStyledWorkbook(sheets: SheetBuilder[]): Buffer {
 
   if (!/Extension="png"/.test(contentTypes)) contentTypes = contentTypes.replace('<Default ', '<Default Extension="png" ContentType="image/png"/><Default ');
   files['[Content_Types].xml'] = strToU8(contentTypes);
-  return Buffer.from(zipSync(files, { level: 6 }));
+  return zipWorkbook(files);
 }
