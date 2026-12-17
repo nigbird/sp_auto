@@ -76,6 +76,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
       formData.set("file", chosen);
       formData.set("planId", planId);
       if (period) formData.set("periodId", period);
+      else if (selectedPeriodId) formData.set("preferredPeriodId", selectedPeriodId);
       const result = await previewReportImport(formData);
       if (!result.success) {
         setPreview(null);
@@ -85,12 +86,8 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
       const p = result.preview;
       setPreview(p);
       setNewPeriod(prev => prev ?? p.suggestedPeriod);
-      if (!period) {
-        // The period open on the page if it can take the report, else the latest one that can.
-        const fitting = p.periods.filter(x => x.fits);
-        const pick = fitting.find(x => x.id === selectedPeriodId) ?? fitting[fitting.length - 1];
-        setPeriodId(pick ? pick.id : p.canCreatePeriod ? NEW : "");
-      }
+      // Select the period the server checked the rows against, so the counts shown are the ones the import gets.
+      if (!period) setPeriodId(p.periodId ?? "");
     } catch {
       setError("The file couldn't be uploaded. Check your connection and try again.");
     } finally {
@@ -127,7 +124,8 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
         return;
       }
       const saved = `${result.imported} approved ${result.imported === 1 ? "report was" : "reports were"} saved.`;
-      const notSaved = result.skipped > 0 ? ` ${result.skipped} ${result.skipped === 1 ? "row was" : "rows were"} skipped (reasons are in the Audit Log).` : "";
+      const reasons = Object.entries(result.skippedByOutcome).map(([o, n]) => `${n} ${OUTCOME[o as ReportRowOutcome].label.toLowerCase()}`).join(", ");
+      const notSaved = result.skipped > 0 ? ` ${result.skipped} ${result.skipped === 1 ? "row was" : "rows were"} skipped (${reasons}); each row's reason is in the Audit Log.` : "";
       const missing = result.notInSheet > 0 ? ` ${result.notInSheet} plan ${result.notInSheet === 1 ? "activity has" : "activities have"} no row in the sheet.` : "";
       toast({ title: result.skipped || result.notInSheet ? "Report imported — not every activity" : "Report imported", description: saved + notSaved + missing });
       setOpen(false);

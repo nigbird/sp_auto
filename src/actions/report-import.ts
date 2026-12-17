@@ -67,6 +67,12 @@ export interface ReportImportPreview {
   periods: ReportImportPeriod[];
   /** Filled in for "create a new period". */
   suggestedPeriod: ImportPeriodSettings;
+  /**
+   * The period the rows were checked against ("new" = a period still to be
+   * created, null = none can take the report). The dialog selects exactly
+   * this one, so the preview always describes the period the import goes to.
+   */
+  periodId: string | null;
   canCreatePeriod: boolean;
   rows: ReportImportRow[];
   /** Approved plan activities with no row in the sheet. */
@@ -245,11 +251,15 @@ export async function previewReportImport(formData: FormData): Promise<ReportPre
     fits: !parsed.throughMonth || monthKey(p.endDate) === parsed.throughMonth,
     approvedReports: plan.activities.filter(a => a.periodEntries.some(e => e.reportingPeriodId === p.id && e.reportStatus === 'APPROVED')).length,
   }));
-  // periodId "new" = a period still to be created; none given = the first period that fits.
+  // periodId "new" = a period still to be created. None given: the period open on the
+  // Performance Report if it can take the report, else the latest one that can.
   const chosenId = String(formData.get('periodId') ?? '');
+  const preferredId = String(formData.get('preferredPeriodId') ?? '');
+  const fitting = plan.reportingPeriods.filter(p => periods.find(x => x.id === p.id)?.fits);
   const chosen = chosenId === 'new'
     ? undefined
-    : plan.reportingPeriods.find(p => p.id === chosenId) ?? plan.reportingPeriods.find(p => periods.find(x => x.id === p.id)?.fits);
+    : plan.reportingPeriods.find(p => p.id === chosenId) ?? fitting.find(p => p.id === preferredId) ?? fitting.at(-1);
+  const canCreatePeriod = userCan(user, 'settings:manage');
   const suggestedPeriod = suggestPeriod(plan, parsed);
   const periodEnd = chosen?.endDate ?? (suggestedPeriod ? new Date(suggestedPeriod.endDate) : null);
 
@@ -263,7 +273,8 @@ export async function previewReportImport(formData: FormData): Promise<ReportPre
       throughMonth: parsed.throughMonth,
       periods,
       suggestedPeriod,
-      canCreatePeriod: userCan(user, 'settings:manage'),
+      periodId: chosen?.id ?? (canCreatePeriod ? 'new' : null),
+      canCreatePeriod,
       rows,
       notInSheet: evaluated.notInSheet,
       issues: parsed.issues,
