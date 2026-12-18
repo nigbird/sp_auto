@@ -132,7 +132,7 @@ export default async function HelpPage() {
             <TableBody>
               {[
                 ["Your own activity", "You're the responsible person, so an imported (already approved) report would be self-approved. Someone else must import it, or the owner submits it normally. If you aren't really the owner, ask an admin to make the right person responsible."],
-                ["No actual", "The Actual cell is empty. Enter 0 if nothing was achieved yet."],
+                ["No actual", "The Actual cell is empty and nothing is planned for the activity up to the period. An empty Actual on an activity with planned work is imported as 0 (Not Started), unless an earlier period already has a higher approved actual; then enter the actual to date."],
                 ["Invalid value", "The Actual isn't a number (for example \"N/A\"), is negative, or is a percentage above 100%."],
                 ["Not matched", "The title must match the plan word for word (spacing and capitals are ignored), and the Lead/Owner must match too."],
                 ["No breakdown", "The activity's monthly breakdown isn't approved, or it has no annual target."],

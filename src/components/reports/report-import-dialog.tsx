@@ -105,6 +105,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
     zeroCounts()
   );
   const skipped = (preview?.rows.length ?? 0) - counts.import;
+  const countedAsZero = preview?.rows.filter(r => r.outcome === "import" && r.countedAsZero).length ?? 0;
   const through = preview?.throughMonth ? monthLabel(preview.throughMonth) : null;
   const fittingPeriods = preview?.periods.filter(p => p.fits) ?? [];
   const canImport = !!preview && counts.import > 0 && (periodId === NEW ? !!newPeriod : !!periodId) && busy === null;
@@ -123,7 +124,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
         setProblems(result.problems ?? [result.message]);
         return;
       }
-      const saved = `${result.imported} approved ${result.imported === 1 ? "report was" : "reports were"} saved.`;
+      const saved = `${result.imported} approved ${result.imported === 1 ? "report was" : "reports were"} saved${result.countedAsZero ? ` (${result.countedAsZero} with an empty Actual counted as 0)` : ""}.`;
       const reasons = Object.entries(result.skippedByOutcome).map(([o, n]) => `${n} ${OUTCOME[o as ReportRowOutcome].label.toLowerCase()}`).join(", ");
       const notSaved = result.skipped > 0 ? ` ${result.skipped} ${result.skipped === 1 ? "row was" : "rows were"} skipped (${reasons}); each row's reason is in the Audit Log.` : "";
       const missing = result.notInSheet > 0 ? ` ${result.notInSheet} plan ${result.notInSheet === 1 ? "activity has" : "activities have"} no row in the sheet.` : "";
@@ -213,6 +214,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
                 {(Object.keys(OUTCOME) as ReportRowOutcome[]).filter(k => counts[k] > 0).map(k => (
                   <Badge key={k} variant={OUTCOME[k].variant}>{OUTCOME[k].label}: {counts[k]}</Badge>
                 ))}
+                {countedAsZero > 0 && <Badge variant="outline">Empty actual counted as 0: {countedAsZero}</Badge>}
               </div>
 
               {skipped > 0 && (
@@ -293,7 +295,7 @@ export function ReportImportDialog({ planId, selectedPeriodId }: { planId: strin
                           ) : <span className="text-muted-foreground">—</span>}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={OUTCOME[r.outcome].variant}>{OUTCOME[r.outcome].label}</Badge>
+                          <Badge variant={OUTCOME[r.outcome].variant}>{r.outcome === "import" && r.countedAsZero ? "Will import as 0" : OUTCOME[r.outcome].label}</Badge>
                           {r.note && <p className="mt-1 text-xs text-muted-foreground">{r.note}</p>}
                         </TableCell>
                       </TableRow>

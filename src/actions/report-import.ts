@@ -10,6 +10,7 @@ import { matchReportRows } from '@/lib/plan-import/match-report';
 import { actualInTargetUnits, parseReportWorkbook, toImportReport, type ParsedReport } from '@/lib/plan-import/parse-report';
 import { isYmd, periodProblems } from '@/lib/plan-import/period-checks';
 import { importedReportValues } from '@/lib/plan-import/report-entry';
+import { planToDateForPeriod } from '@/lib/report-calculations';
 import { readUpload } from '@/lib/plan-import/upload';
 import type { ImportPeriodSettings } from '@/lib/plan-import/write-plan';
 
@@ -45,6 +46,8 @@ export interface ReportImportRow {
   reasonForVariation: string;
   wayForward: string;
   escalationIssues: string;
+  /** The Actual cell was empty and is counted as 0, because the activity has planned work up to the period. */
+  countedAsZero: boolean;
   outcome: ReportRowOutcome;
   note: string | null;
 }
@@ -82,7 +85,7 @@ export interface ReportImportPreview {
 
 export type ReportPreviewResult = { success: true; preview: ReportImportPreview } | { success: false; message: string };
 export type ReportImportResult =
-  | { success: true; imported: number; skipped: number; skippedByOutcome: Partial<Record<ReportRowOutcome, number>>; notInSheet: number; periodId: string }
+  | { success: true; imported: number; countedAsZero: number; skipped: number; skippedByOutcome: Partial<Record<ReportRowOutcome, number>>; notInSheet: number; periodId: string }
   | { success: false; message: string; problems?: string[] };
 
 export interface ReportImportOptions {
@@ -149,13 +152,17 @@ function evaluate(plan: LoadedPlan, parsed: ParsedReport, periodEnd: Date | null
 
   const rows = matches.map(({ sheet, activity, ownerChanged, duplicateOf }) => {
     const targetType = (activity?.targetType ?? null) as TargetType | null;
-    const report = toImportReport(sheet, activity ? actualInTargetUnits(sheet, targetType) : sheet.actualRaw);
+    let report = toImportReport(sheet, activity ? actualInTargetUnits(sheet, targetType) : sheet.actualRaw);
+    // An empty Actual on an activity with work planned up to the period means nothing was achieved yet: count it as 0.
+    const countedAsZero = !sheet.hasReport && !sheet.actualText && !!activity && !!periodEnd
+      && planToDateForPeriod({ monthlyTargets: activity.monthlyTargets, targetAggregation: activity.targetAggregation as 'CUMULATIVE' | 'RECURRING' | null }, periodEnd) > 0;
+    if (countedAsZero) report = { ...report, actualToDate: 0 };
     const base = {
       row: sheet.row, code: sheet.code, title: sheet.title, leadOwner: sheet.leadOwner,
       completionDate: sheet.completionDate, accomplishedTasks: sheet.accomplishedTasks, reasonForVariation: sheet.reasonForVariation,
-      wayForward: sheet.wayForward, escalationIssues: sheet.escalationIssues,
+      wayForward: sheet.wayForward, escalationIssues: sheet.escalationIssues, countedAsZero,
     };
-    const actual = report.actualToDate != null ? formatTargetValue(report.actualToDate, targetType) : sheet.actualText ? `"${sheet.actualText.slice(0, 20)}"` : '—';
+    const actual = countedAsZero ? `${formatTargetValue(0, targetType)} (empty)` : report.actualToDate != null ? formatTargetValue(report.actualToDate, targetType) : sheet.actualText ? `"${sheet.actualText.slice(0, 20)}"` : '—';
     const result = (outcome: ReportRowOutcome, note: string | null = null) => ({ ...base, actual, outcome, note, activity, report });
     const hasComments = !!(sheet.completionDate || sheet.accomplishedTasks || sheet.reasonForVariation || sheet.wayForward || sheet.escalationIssues);
 
@@ -163,9 +170,10 @@ function evaluate(plan: LoadedPlan, parsed: ParsedReport, periodEnd: Date | null
     if (sheet.actualText) {
       return result('invalid', `The Actual "${sheet.actualText.slice(0, 40)}" isn't a number. Enter a number (0 if nothing was achieved yet) to import this row.`);
     }
-    if (!sheet.hasReport) {
+    if (!sheet.hasReport && !countedAsZero) {
       if (!sheet.leadOwner && !activity) return result('no-actual', 'No Actual and no Lead/ Owner — if this is an activity, fill in both; if it is a heading or note row, it can be ignored.');
-      return result('no-actual', `The Actual cell is empty, so there is no report to import${activity ? '' : " (and the row doesn't match an activity in this plan)"}. Enter a number — 0 if nothing was achieved yet${hasComments ? '. Its comments are not saved without an Actual' : ''}.`);
+      if (activity) return result('no-actual', `The Actual cell is empty and nothing is planned for this activity up to the period, so there is nothing to report. Enter a number to report on it anyway${hasComments ? '. Its comments are not saved without an Actual' : ''}.`);
+      return result('no-actual', "The Actual cell is empty, and the row doesn't match an activity in this plan. If it is a heading or note row, it can be ignored.");
     }
     if (!activity) {
       if (duplicateOf) {
@@ -196,15 +204,21 @@ function evaluate(plan: LoadedPlan, parsed: ParsedReport, periodEnd: Date | null
         .filter(e => e.reportStatus === 'APPROVED' && e.actualToDate != null && e.reportingPeriod.endDate < periodEnd)
         .sort((a, b) => b.reportingPeriod.endDate.getTime() - a.reportingPeriod.endDate.getTime())[0];
       if (previous && report.actualToDate < previous.actualToDate!) {
+        if (countedAsZero) {
+          return result('no-actual', `The Actual cell is empty, but ${formatTargetValue(previous.actualToDate!, targetType)} was approved for ${previous.reportingPeriod.name} and actuals are cumulative, so it can't count as 0. Enter the actual to date.`);
+        }
         return result('below-previous', `Lower than the ${formatTargetValue(previous.actualToDate!, targetType)} approved for ${previous.reportingPeriod.name} — actuals are cumulative.`);
       }
     }
-    if (ownerChanged) {
-      return result('import', sheet.leadOwner
-        ? `Matched by title — the lead owner is now ${activity.leadOwner ?? 'not set'} in the app.`
-        : `The Lead/ Owner cell is empty — matched by title to the only activity with it (${activity.leadOwner ?? 'no lead owner'}).`);
-    }
-    return result('import');
+    const notes = [
+      countedAsZero ? 'The Actual cell is empty — counted as 0 (Not Started), since work is planned up to this period.' : null,
+      ownerChanged
+        ? sheet.leadOwner
+          ? `Matched by title — the lead owner is now ${activity.leadOwner ?? 'not set'} in the app.`
+          : `The Lead/ Owner cell is empty — matched by title to the only activity with it (${activity.leadOwner ?? 'no lead owner'}).`
+        : null,
+    ].filter(Boolean);
+    return result('import', notes.length ? notes.join(' ') : null);
   });
 
   const matched = new Set(matches.map(m => m.activity?.id).filter(Boolean));
@@ -328,6 +342,7 @@ export async function importPlanReport(formData: FormData): Promise<ReportImport
 
   const evaluated = evaluate(plan, parsed, periodEnd, periodId, importer.id);
   const toImport = evaluated.rows.filter(r => r.outcome === 'import');
+  const countedAsZero = toImport.filter(r => r.countedAsZero).length;
   const skippedByOutcome: Partial<Record<ReportRowOutcome, number>> = {};
   for (const r of evaluated.rows) if (r.outcome !== 'import') skippedByOutcome[r.outcome] = (skippedByOutcome[r.outcome] ?? 0) + 1;
   const skipped = evaluated.rows.length - toImport.length;
@@ -390,10 +405,12 @@ export async function importPlanReport(formData: FormData): Promise<ReportImport
 
   await recordAudit({
     action: 'REPORTS_IMPORTED', entityType: 'ReportingPeriod', entityId: savedPeriodId,
-    summary: `Imported ${toImport.length} ${toImport.length === 1 ? 'report' : 'reports'}${through ? ` up to ${through}` : ''} into "${plan.name}" from ${upload.fileName}${skipped ? `; ${skipped} ${skipped === 1 ? 'row' : 'rows'} skipped` : ''}`,
+    summary: `Imported ${toImport.length} ${toImport.length === 1 ? 'report' : 'reports'}${through ? ` up to ${through}` : ''} into "${plan.name}" from ${upload.fileName}${countedAsZero ? ` (${countedAsZero} with an empty Actual counted as 0)` : ''}${skipped ? `; ${skipped} ${skipped === 1 ? 'row' : 'rows'} skipped` : ''}`,
     metadata: {
       planId: plan.id,
       imported: toImport.length,
+      countedAsZero,
+      countedAsZeroRows: toImport.filter(r => r.countedAsZero).map(r => ({ row: r.row, title: r.title })),
       skipped,
       skippedByOutcome,
       skippedRows: evaluated.rows.filter(r => r.outcome !== 'import').map(r => ({ row: r.row, title: r.title, outcome: r.outcome, note: r.note })),
@@ -404,5 +421,5 @@ export async function importPlanReport(formData: FormData): Promise<ReportImport
   revalidatePath('/reports', 'layout');
   revalidatePath('/settings/reporting-periods');
   revalidatePath('/strategic-plan', 'layout');
-  return { success: true, imported: toImport.length, skipped, skippedByOutcome, notInSheet: evaluated.notInSheet.length, periodId: savedPeriodId };
+  return { success: true, imported: toImport.length, countedAsZero, skipped, skippedByOutcome, notInSheet: evaluated.notInSheet.length, periodId: savedPeriodId };
 }
